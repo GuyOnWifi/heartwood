@@ -30,10 +30,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import dev.easonhuang.heartwood.R
 import dev.easonhuang.heartwood.data.SeriesPoint
+import kotlin.math.roundToInt
 
 /** Tiny inline trend line for dashboard cards. */
 @Composable
@@ -147,18 +150,48 @@ fun BarChart(
             }
         }
         Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth()) {
-            points.forEachIndexed { i, p ->
+        BarLabels(points, selected, color)
+    }
+}
+
+/**
+ * Each non-blank label centred under its bar and kept inside the row. Callers can blank some
+ * labels to give the rest room: a month's bars are too narrow for a date under each one.
+ */
+@Composable
+private fun BarLabels(points: List<SeriesPoint>, selected: Int?, color: Color) {
+    val labelled = points.indices.filter { points[it].label.isNotBlank() }
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            labelled.forEach { i ->
                 Text(
-                    text = p.label,
+                    text = points[i].label,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (i == selected) color else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (i == selected) FontWeight.Bold else null,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
-                    modifier = Modifier.weight(1f),
                 )
+            }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val slot = if (points.isEmpty()) 0f else width.toFloat() / points.size
+        // A label may spread into neighbouring slots only as far as the nearest other label, so
+        // when every bar is labelled each label gets just its own slot, clipped as before.
+        val placeables = measurables.mapIndexed { n, measurable ->
+            val gap = listOfNotNull(labelled.getOrNull(n - 1), labelled.getOrNull(n + 1))
+                .minOfOrNull { kotlin.math.abs(it - labelled[n]) } ?: points.size
+            measurable.measure(Constraints(maxWidth = (gap * slot).toInt().coerceIn(0, width)))
+        }
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        layout(width, height) {
+            placeables.forEachIndexed { n, placeable ->
+                val centre = (labelled[n] + 0.5f) * slot
+                val x = (centre - placeable.width / 2f).roundToInt().coerceIn(0, (width - placeable.width).coerceAtLeast(0))
+                placeable.place(x, 0)
             }
         }
     }

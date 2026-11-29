@@ -106,6 +106,20 @@ class HealthConnectManagerTest {
     }
 
     @Test
+    fun dailySeriesCoversAnEarlierDateRange() = runTest {
+        val from = today.minusDays(40)
+        val to = today.minusDays(34)
+        fake.overrides.aggregateGroupByPeriod =
+            stub(default = listOf(stepsBucket(from, 300), stepsBucket(to, 900)))
+
+        val points = manager.readDailySeries(Metric.STEPS, from, to)
+
+        assertEquals(listOf(300f, 0f, 0f, 0f, 0f, 0f, 900f), points.map { it.value })
+        assertEquals(from.atStartOfDay(zone).toInstant(), points.first().time)
+        assertEquals(to.atStartOfDay(zone).toInstant(), points.last().time)
+    }
+
+    @Test
     fun exportLeavesOutDaysWithNoSteps() = runTest {
         fake.overrides.aggregateGroupByPeriod =
             stub(default = listOf(stepsBucket(today.minusDays(3), 1200), stepsBucket(today, 500)))

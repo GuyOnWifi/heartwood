@@ -128,10 +128,6 @@
     <string name="summary_subtitle">Daily averages vs your goals</string>
     <string name="summary_progress">%1$s / %2$s %3$s avg/day</string>
     <string name="summary_edit_goal">Edit goal</string>
-    <plurals name="summary_chart_description">
-        <item quantity="one">%1$s over the last %2$d day</item>
-        <item quantity="other">%1$s over the last %2$d days</item>
-    </plurals>
     <plurals name="summary_chart_goal_met">
         <item quantity="one">%1$s over the last %3$d day: goal met on %2$d of %3$d day</item>
         <item quantity="other">%1$s over the last %3$d days: goal met on %2$d of %3$d days</item>
@@ -141,10 +137,36 @@
     <string name="summary_bar_goal_met">Goal met</string>
     <!-- How far a day fell short, e.g. "1,568 steps below goal" -->
     <string name="summary_bar_below_goal">%1$s below goal</string>
-    <string name="trend_new">New this week</string>
-    <string name="trend_up">+%1$d%% vs last week</string>
-    <string name="trend_down">%1$d%% vs last week</string>
-    <string name="trend_steady">Steady vs last week</string>
+    <!-- Summary period picker -->
+    <string name="summary_period_week">Week</string>
+    <string name="summary_period_month">Month</string>
+    <string name="summary_this_week">This week</string>
+    <string name="summary_last_week">Last week</string>
+    <string name="summary_this_month">This month</string>
+    <string name="summary_last_month">Last month</string>
+    <string name="summary_previous_week">Previous week</string>
+    <string name="summary_next_week">Next week</string>
+    <string name="summary_previous_month">Previous month</string>
+    <string name="summary_next_month">Next month</string>
+    <!-- Chart description: metric, period ("Nov 22 – 28" or "November 2026"), day count -->
+    <plurals name="summary_period_chart_description">
+        <item quantity="one">%1$s, %2$s: %3$d day</item>
+        <item quantity="other">%1$s, %2$s: %3$d days</item>
+    </plurals>
+    <plurals name="summary_period_chart_goal_met">
+        <item quantity="one">%1$s, %2$s: goal met on %3$d of %4$d day</item>
+        <item quantity="other">%1$s, %2$s: goal met on %3$d of %4$d days</item>
+    </plurals>
+    <string name="trend_new_week">No prior-week data</string>
+    <string name="trend_up_week">+%1$d%% vs prior week</string>
+    <string name="trend_down_week">%1$d%% vs prior week</string>
+    <string name="trend_steady_week">Steady vs prior week</string>
+    <string name="trend_new_month">No prior-month data</string>
+    <string name="trend_up_month">+%1$d%% vs prior month</string>
+    <string name="trend_down_month">%1$d%% vs prior month</string>
+    <string name="trend_steady_month">Steady vs prior month</string>
+    <string name="summary_empty_period_title">No data for this period</string>
+    <string name="summary_empty_period_body">Nothing was recorded for your goal-tracked metrics in these days.</string>
     <string name="summary_empty_title">No goal-tracked data yet</string>
     <string name="summary_empty_body">Grant access to steps, energy, distance, exercise, hydration or floors to see weekly progress.</string>
     <string name="goal_dialog_title">%1$s goal</string>

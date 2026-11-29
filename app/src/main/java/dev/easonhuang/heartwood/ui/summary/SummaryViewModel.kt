@@ -8,26 +8,40 @@ import dev.easonhuang.heartwood.data.GoalCatalog
 import dev.easonhuang.heartwood.data.GoalsRepository
 import dev.easonhuang.heartwood.data.HealthConnectManager
 import dev.easonhuang.heartwood.data.Metric
+import dev.easonhuang.heartwood.data.PeriodKind
+import dev.easonhuang.heartwood.data.PeriodStat
 import dev.easonhuang.heartwood.data.SeriesPoint
+import dev.easonhuang.heartwood.data.SummaryPeriod
 import dev.easonhuang.heartwood.data.UnitPreferences
 import dev.easonhuang.heartwood.data.UnitSystem
-import dev.easonhuang.heartwood.data.WeeklyStat
 import dev.easonhuang.heartwood.data.fromBase
 import dev.easonhuang.heartwood.data.toBase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class SummaryState(
+    val period: SummaryPeriod = SummaryPeriod(),
+    val range: ClosedRange<LocalDate> = SummaryPeriod().range(LocalDate.now()),
     val loading: Boolean = true,
-    val stats: List<WeeklyStat> = emptyList(),
+    val anyGranted: Boolean = true,
+    val stats: List<PeriodStat> = emptyList(),
 )
 
-/** Daily series per metric, already converted into [system]. */
-private data class LoadedSeries(val system: UnitSystem, val byMetric: Map<Metric, List<SeriesPoint>>)
+/** What one load read: per metric, the days of [period] and of the period before it, in [system]. */
+private data class LoadedPeriod(
+    val period: SummaryPeriod,
+    val range: ClosedRange<LocalDate>,
+    val system: UnitSystem,
+    val anyGranted: Boolean,
+    val current: Map<Metric, List<SeriesPoint>>,
+    val previous: Map<Metric, List<SeriesPoint>>,
+)
 
 class SummaryViewModel(
     private val manager: HealthConnectManager,
@@ -35,49 +49,86 @@ class SummaryViewModel(
     private val units: UnitPreferences,
 ) : ViewModel() {
 
-    // Null until first load completes.
-    private val series = MutableStateFlow<LoadedSeries?>(null)
+    private val period = MutableStateFlow(SummaryPeriod())
 
-    val state = combine(series, goalsRepo.goals) { loaded, goals ->
-        if (loaded == null) {
-            SummaryState(loading = true)
-        } else {
-            val system = loaded.system
-            val stats = GoalCatalog.metrics.mapNotNull { metric ->
-                val pts = loaded.byMetric[metric]
-                if (pts.isNullOrEmpty()) return@mapNotNull null
-                val thisWeek = pts.takeLast(7)
-                val lastWeek = pts.dropLast(7).takeLast(7)
-                // Goals are stored metric; show them in the same units as the series.
-                val goal = goals[metric] ?: GoalCatalog.defaults.getValue(metric)
-                WeeklyStat(
-                    metric = metric,
-                    perDay = thisWeek,
-                    thisWeekAvg = thisWeek.map { it.value }.average().toFloat(),
-                    lastWeekAvg = if (lastWeek.isEmpty()) 0f else lastWeek.map { it.value }.average().toFloat(),
-                    goal = metric.fromBase(goal, system),
-                    system = system,
-                )
-            }
-            SummaryState(loading = false, stats = stats)
+    // Null until the selected period's first load completes.
+    private val loaded = MutableStateFlow<LoadedPeriod?>(null)
+
+    val state = combine(period, loaded, goalsRepo.goals) { selected, data, goals ->
+        // Until the selected period has loaded, keep showing the last one so the cards don't blink.
+        val stale = data == null || data.period != selected
+        if (data == null) {
+            return@combine SummaryState(period = selected, range = selected.range(LocalDate.now()))
         }
+        val stats = GoalCatalog.metrics.mapNotNull { metric ->
+            val days = data.current[metric]
+            if (days.isNullOrEmpty()) return@mapNotNull null
+            val before = data.previous[metric].orEmpty()
+            // Goals are stored metric; show them in the same units as the series.
+            val goal = goals[metric] ?: GoalCatalog.defaults.getValue(metric)
+            PeriodStat(
+                metric = metric,
+                period = data.period,
+                perDay = days,
+                average = days.map { it.value }.average().toFloat(),
+                previousAverage = if (before.isEmpty()) 0f else before.map { it.value }.average().toFloat(),
+                goal = metric.fromBase(goal, data.system),
+                system = data.system,
+            )
+        }
+        SummaryState(
+            period = selected,
+            range = if (stale) selected.range(LocalDate.now()) else data.range,
+            loading = stale,
+            anyGranted = data.anyGranted,
+            stats = stats,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SummaryState())
 
-    // Loads on first emission, then again whenever the user switches unit system.
-    init { viewModelScope.launch { units.system.collect { load(it) } } }
-
-    fun refresh() {
-        viewModelScope.launch { load(units.system.first()) }
+    // Reloads whenever the unit system or the selected period changes, dropping stale reads.
+    init {
+        viewModelScope.launch {
+            combine(units.system, period) { system, p -> system to p }
+                .collectLatest { (system, p) -> load(system, p) }
+        }
     }
 
-    private suspend fun load(system: UnitSystem) {
+    /** Switches between weeks and months, back at the current one. */
+    fun selectKind(kind: PeriodKind) {
+        if (kind != period.value.kind) period.value = SummaryPeriod(kind)
+    }
+
+    fun older() { period.value = period.value.older() }
+
+    fun newer() { period.value = period.value.newer() }
+
+    private suspend fun load(system: UnitSystem, selected: SummaryPeriod) {
+        val today = LocalDate.now()
+        val range = selected.range(today)
+        val before = selected.older().range(today)
         val granted = runCatching { manager.grantedPermissions() }.getOrDefault(emptySet())
-        series.value = LoadedSeries(
-            system,
-            GoalCatalog.metrics
-                .filter { manager.permissionFor(it) in granted }
-                .associateWith { runCatching { manager.readDailySeries(it, 14, system) }.getOrDefault(emptyList()) },
-        )
+        val metrics = GoalCatalog.metrics.filter { manager.permissionFor(it) in granted }
+        // One read per metric spans both periods; they're back to back, so split it by date.
+        val zone = ZoneId.systemDefault()
+        val current = mutableMapOf<Metric, List<SeriesPoint>>()
+        val previous = mutableMapOf<Metric, List<SeriesPoint>>()
+        for (metric in metrics) {
+            val points = runCatching { manager.readDailySeries(metric, before.start, range.endInclusive, system) }
+                .getOrDefault(emptyList())
+            val (now, then) = points.partition { it.time.atZone(zone).toLocalDate() >= range.start }
+            current[metric] = if (selected.kind == PeriodKind.MONTH) now.map(::monthLabel) else now
+            previous[metric] = then
+        }
+        // Belt and braces next to collectLatest: never publish a read for a period no longer selected.
+        if (selected == period.value) {
+            loaded.value = LoadedPeriod(selected, range, system, metrics.isNotEmpty(), current, previous)
+        }
+    }
+
+    /** A month's bars are too narrow for weekday names, so only every 7th day gets its date. */
+    private fun monthLabel(point: SeriesPoint): SeriesPoint {
+        val day = point.time.atZone(ZoneId.systemDefault()).dayOfMonth
+        return point.copy(label = if ((day - 1) % 7 == 0) "%d".format(day) else "")
     }
 
     /** [value] is in [system]'s unit, as typed into the goal dialog. */
