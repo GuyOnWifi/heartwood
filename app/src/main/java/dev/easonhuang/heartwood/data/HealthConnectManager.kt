@@ -319,6 +319,19 @@ class HealthConnectManager(
     ): List<SeriesPoint> =
         if (metric.kind == MetricKind.DAILY_TOTAL) series(metric, days, system) else emptyList()
 
+    /** Daily totals for each day from [from] to [to] inclusive, oldest first; empty for other kinds. */
+    suspend fun readDailySeries(
+        metric: Metric,
+        from: LocalDate,
+        to: LocalDate,
+        system: UnitSystem = UnitSystem.METRIC,
+    ): List<SeriesPoint> {
+        if (metric.kind != MetricKind.DAILY_TOTAL || to < from) return emptyList()
+        val base = if (metric == Metric.EXERCISE) exerciseSeries(from, to) else dailyTotalSeries(metric, from, to)
+        if (system == UnitSystem.METRIC) return base
+        return base.map { it.copy(value = metric.fromBase(it.value, system)) }
+    }
+
     /**
      * Rows for export, matching [exportColumns]: one per day for daily totals, one per sample or
      * reading for the rest, and one per session for sleep and exercise, with their labels.
@@ -369,13 +382,16 @@ class HealthConnectManager(
         return base.map { it.copy(value = metric.fromBase(it.value, system)) }
     }
 
-    private suspend fun dailyTotalSeries(metric: Metric, days: Int): List<SeriesPoint> {
+    private suspend fun dailyTotalSeries(metric: Metric, days: Int): List<SeriesPoint> =
+        LocalDate.now().let { today -> dailyTotalSeries(metric, today.minusDays((days - 1).toLong()), today) }
+
+    private suspend fun dailyTotalSeries(metric: Metric, from: LocalDate, to: LocalDate): List<SeriesPoint> {
         val agg = aggregateMetricFor(metric) ?: return emptyList()
-        val start = LocalDate.now().minusDays((days - 1).toLong()).atStartOfDay()
-        // End at tomorrow's start, not now: Health Connect prorates a record that only partly
+        val start = from.atStartOfDay()
+        // End at the next day's start, not now: Health Connect prorates a record that only partly
         // overlaps the range, so a whole-day record (Samsung writes 00:00-23:59) would otherwise
         // count only the share of the day that has elapsed.
-        val end = LocalDate.now().plusDays(1).atStartOfDay()
+        val end = to.plusDays(1).atStartOfDay()
         val buckets = client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 metrics = setOf(agg),
@@ -384,24 +400,28 @@ class HealthConnectManager(
             )
         )
         val byDate = buckets.associate { it.startTime.toLocalDate() to extract(it.result, metric) }
-        if (byDate.values.all { it == 0f } && byDate.isEmpty()) return emptyList()
-        return (0 until days).map { i ->
-            val date = LocalDate.now().minusDays((days - 1 - i).toLong())
-            val instant = date.atStartOfDay(zone).toInstant()
-            SeriesPoint(instant, byDate[date] ?: 0f, dowFmt.format(date))
+        return daysBetween(from, to).map { date ->
+            SeriesPoint(date.atStartOfDay(zone).toInstant(), byDate[date] ?: 0f, dowFmt.format(date))
         }.let { pts -> if (pts.all { it.value == 0f }) emptyList() else pts }
     }
 
-    private suspend fun exerciseSeries(days: Int): List<SeriesPoint> {
-        val recs = read(ExerciseSessionRecord::class, daysAgoStart(days), Instant.now())
+    private fun daysBetween(from: LocalDate, to: LocalDate): List<LocalDate> =
+        generateSequence(from) { it.plusDays(1) }.takeWhile { it <= to }.toList()
+
+    private suspend fun exerciseSeries(days: Int): List<SeriesPoint> =
+        LocalDate.now().let { today -> exerciseSeries(today.minusDays((days - 1).toLong()), today) }
+
+    /** Minutes per day, each session counted on the day it started. */
+    private suspend fun exerciseSeries(from: LocalDate, to: LocalDate): List<SeriesPoint> {
+        val end = minOf(to.plusDays(1).atStartOfDay(zone).toInstant(), Instant.now())
+        val recs = read(ExerciseSessionRecord::class, from.atStartOfDay(zone).toInstant(), end)
             .filterIsInstance<ExerciseSessionRecord>()
         if (recs.isEmpty()) return emptyList()
         val byDate = recs.groupBy { it.startTime.atZone(zone).toLocalDate() }
             .mapValues { (_, list) ->
                 list.sumOf { Duration.between(it.startTime, it.endTime).toMinutes() }.toFloat()
             }
-        return (0 until days).map { i ->
-            val date = LocalDate.now().minusDays((days - 1 - i).toLong())
+        return daysBetween(from, to).map { date ->
             SeriesPoint(date.atStartOfDay(zone).toInstant(), byDate[date] ?: 0f, dowFmt.format(date))
         }
     }

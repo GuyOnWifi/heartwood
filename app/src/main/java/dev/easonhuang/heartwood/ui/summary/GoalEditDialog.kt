@@ -18,14 +18,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.easonhuang.heartwood.R
-import dev.easonhuang.heartwood.data.WeeklyStat
+import dev.easonhuang.heartwood.data.PeriodStat
 import dev.easonhuang.heartwood.data.title
 import dev.easonhuang.heartwood.data.unit
 import java.util.Locale
 
 @Composable
 fun GoalEditDialog(
-    stat: WeeklyStat,
+    stat: PeriodStat,
     onDismiss: () -> Unit,
     onSave: (Float) -> Unit,
 ) {
